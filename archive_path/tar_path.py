@@ -438,6 +438,8 @@ class TarPath:
             parents=True, exist_ok=True
         )
 
+        extract = getattr(self._tarfile, "extract")
+        use_data_filter = hasattr(tarfile, "data_filter")
         for path in self.glob(pattern, include_virtual=False):
             callback("update", 1)
             info = self._tarfile.getmember(path.at)
@@ -445,7 +447,10 @@ class TarPath:
                 continue
             if (not allow_symlink) and (info.islnk() or info.issym()):
                 continue
-            self._tarfile.extract(path=outpath, member=info)
+            if use_data_filter:
+                extract(path=outpath, member=info, filter="data")
+            else:
+                extract(path=outpath, member=info)
 
 
 @contextmanager

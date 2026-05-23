@@ -6,6 +6,7 @@
 # For further information on the license, see the LICENSE file            #
 ###########################################################################
 """Test compression utilities"""
+import tarfile
 from typing import Type, Union
 import zipfile
 
@@ -190,6 +191,28 @@ def test_path(
         "/extract_tree_txt/folder",
         "/extract_tree_txt/folder/other_file.txt",
     }
+
+
+def test_tar_extract_tree_uses_data_filter(tmp_path, monkeypatch):
+    """Test that tar extraction uses the data filter where available."""
+    if not hasattr(tarfile, "data_filter"):
+        pytest.skip("tarfile extraction filters are not available")
+
+    filters = []
+    original_extract = tarfile.TarFile.extract
+
+    def extract_with_filter(self, *args, **kwargs):
+        filters.append(kwargs.get("filter"))
+        return original_extract(self, *args, **kwargs)
+
+    with TarPath(tmp_path / "test.tar", mode="w") as path:
+        path.joinpath("file.txt").write_text("text")
+
+    monkeypatch.setattr(tarfile.TarFile, "extract", extract_with_filter)
+    with TarPath(tmp_path / "test.tar", mode="r") as path:
+        path.extract_tree(tmp_path / "extracted")
+
+    assert filters == ["data"]
 
 
 def test_zip_write(tmp_path):
