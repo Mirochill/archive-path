@@ -6,6 +6,8 @@
 # For further information on the license, see the LICENSE file            #
 ###########################################################################
 """Test compression utilities"""
+import io
+import tarfile
 from typing import Type, Union
 import zipfile
 
@@ -190,6 +192,40 @@ def test_path(
         "/extract_tree_txt/folder",
         "/extract_tree_txt/folder/other_file.txt",
     }
+
+
+def test_tar_rooted_members_are_exposed_as_relative_paths(tmp_path):
+    """Test that rooted tar member names are exposed as relative archive paths."""
+    content = b"garbage"
+    archive = tmp_path / "rooted.tar"
+
+    with tarfile.open(archive, "w") as handle:
+        info = tarfile.TarInfo("/bin/garbage.txt")
+        info.size = len(content)
+        handle.addfile(info, io.BytesIO(content))
+
+    with TarPath(archive, mode="r", at="/") as path:
+        assert path.at == ""
+        assert path._all_at_set() == {  # pylint: disable=protected-access
+            "",
+            "bin",
+            "bin/garbage.txt",
+        }
+        assert {child.at for child in path.iterdir()} == {"bin"}
+
+        bin_path = path / "bin"
+        garbage_path = bin_path / "garbage.txt"
+        assert bin_path.is_dir()
+        assert garbage_path.exists()
+        assert garbage_path.is_file()
+        assert garbage_path.read_bytes() == content
+        assert read_file_in_tar(archive, "bin/garbage.txt") == "garbage"
+
+        path.extract_tree(tmp_path / "rooted_extract")
+
+    assert (
+        tmp_path / "rooted_extract" / "bin" / "garbage.txt"
+    ).read_bytes() == content
 
 
 def test_zip_write(tmp_path):

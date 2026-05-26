@@ -6,6 +6,7 @@
 # For further information on the license, see the LICENSE file            #
 ###########################################################################
 """A implementation of the ``pathlib.Path`` interface for ``tarfile.TarFile``."""
+import copy
 from contextlib import contextmanager, suppress
 import io
 import itertools
@@ -30,6 +31,11 @@ from typing import (
 from .common import _parents, match_glob
 
 __all__ = ("TarPath", "open_file_in_tar", "read_file_in_tar")
+
+
+def _normalize_at(path: str) -> str:
+    """Normalize an archive member name to an internal relative path."""
+    return path.strip(posixpath.sep)
 
 
 class TarPath:
@@ -82,7 +88,9 @@ class TarPath:
         :param dereference: If true, add content of linked file to the tar file, else the link.
 
         """
-        if posixpath.isabs(at):
+        if at == posixpath.sep:
+            at = ""
+        elif posixpath.isabs(at):
             raise ValueError(f"'at' cannot be an absolute path: {at}")
         assert not any(
             p == ".." for p in at.split(posixpath.sep)
@@ -148,18 +156,43 @@ class TarPath:
         if read_mode:
             with suppress(AttributeError):
                 return self._tarfile.__all_at  # type: ignore
-        names = self._tarfile.getnames()
+        names = [_normalize_at(name) for name in self._tarfile.getnames()]
         parents = itertools.chain.from_iterable(map(_parents, names))
         all_set = {p.rstrip("/") for p in itertools.chain([""], names, parents)}
         if read_mode:
             self._tarfile.__all_at = all_set  # type: ignore
         return all_set
 
+    def _member_names(self, path: Optional[str] = None) -> Tuple[str, ...]:
+        """Return possible tar member names for an internal relative path."""
+        path = self.at if path is None else path
+        if path == "":
+            return ("", posixpath.sep)
+        return (
+            path,
+            f"{path}{posixpath.sep}",
+            f"{posixpath.sep}{path}",
+            f"{posixpath.sep}{path}{posixpath.sep}",
+        )
+
+    def _getmember(self, path: Optional[str] = None) -> tarfile.TarInfo:
+        """Return a member by internal path, accepting rooted tar names."""
+        for member_name in self._member_names(path):
+            with suppress(KeyError):
+                return self._tarfile.getmember(member_name)
+        raise KeyError(self.at if path is None else path)
+
+    def _getmember_relative(self, path: Optional[str] = None) -> tarfile.TarInfo:
+        """Return a member whose name is safe to extract below an output path."""
+        member = copy.copy(self._getmember(path))
+        member.name = _normalize_at(member.name)
+        return member
+
     def _has_member(self) -> bool:
-        info = None
         with suppress(KeyError):
-            info = self._tarfile.getmember(self.at)
-        return info is not None
+            self._getmember()
+            return True
+        return False
 
     def close(self):
         """Close the tarfile."""
@@ -203,7 +236,7 @@ class TarPath:
     def is_file(self):
         """Whether this path is an existing regular file."""
         try:
-            info = self._tarfile.getmember(self.at)
+            info = self._getmember()
         except KeyError:
             return False
         return not info.isdir()
@@ -213,10 +246,7 @@ class TarPath:
         if self.at == "":
             return True
         with suppress(KeyError):
-            self._tarfile.getmember(self.at)
-            return True
-        with suppress(KeyError):
-            self._tarfile.getmember(self.at + "/")
+            self._getmember()
             return True
         # note, we could just check this, but it can takes time/memory to construct
         return self.at in self._all_at_set()
@@ -238,7 +268,7 @@ class TarPath:
         if mode == "rb":
             handle = None
             with suppress(KeyError):
-                handle = self._tarfile.extractfile(self.at)
+                handle = self._tarfile.extractfile(self._getmember())
             if handle is None:
                 raise FileNotFoundError(f"No such file: '{self.at}'")
             yield handle
@@ -271,7 +301,7 @@ class TarPath:
         """Read bytes from the file."""
         handle = None
         with suppress(KeyError):
-            handle = self._tarfile.extractfile(self.at)
+            handle = self._tarfile.extractfile(self._getmember())
         if handle is None:
             raise FileNotFoundError(f"No such file: '{self.at}'")
         return handle.read()
@@ -307,7 +337,7 @@ class TarPath:
         iterator = (
             self._all_at_set()
             if include_virtual
-            else {name.rstrip("/") for name in self._tarfile.getnames()}
+            else {_normalize_at(name).rstrip("/") for name in self._tarfile.getnames()}
         )
         for name in match_glob(self.at, pattern, iterator):
             yield self.__class__(self, at=name)
@@ -440,7 +470,7 @@ class TarPath:
 
         for path in self.glob(pattern, include_virtual=False):
             callback("update", 1)
-            info = self._tarfile.getmember(path.at)
+            info = self._getmember_relative(path.at)
             if (not allow_dev) and info.isdev():
                 continue
             if (not allow_symlink) and (info.islnk() or info.issym()):
@@ -467,12 +497,13 @@ def open_file_in_tar(
     :raises FileNotFoundError: If the path in the zip file does not exist
     """
     assert mode.startswith("r")
+    normalized_path = _normalize_at(path)
     try:
         with tarfile.open(filepath, mode, format=tarfile.PAX_FORMAT) as tar_handle:
             tarinfo = None
             while True:
                 tarinfo = tar_handle.next()  # noqa: B305
-                if tarinfo is None or tarinfo.name == path:
+                if tarinfo is None or _normalize_at(tarinfo.name) == normalized_path:
                     break
                 # flush stored members
                 tar_handle.members = []  # type: ignore
