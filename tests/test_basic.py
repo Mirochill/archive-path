@@ -223,6 +223,17 @@ def test_zip_write_order(tmp_path):
         assert list(zipinfos) == ["c", "a", "b"]
 
 
+def test_zip_root_describes_internal_path(tmp_path):
+    """ZipPath.root follows pathlib and the archive handle stays available."""
+    with ZipPath(tmp_path / "test.zip", mode="w") as path:
+        child = path / "folder" / "file.txt"
+
+        assert path.root == ""
+        assert child.root == ""
+        assert path.zipfile.filename == str(tmp_path / "test.zip")
+        assert child.zipfile is path.zipfile
+
+
 def test_extract_file_in_zip(tmp_path):
     with ZipPath(tmp_path / "test.zip", mode="w") as path:
         path.joinpath("other").write_bytes(b"test")

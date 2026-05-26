@@ -86,7 +86,7 @@ class ZipPath:
 
     """
 
-    __repr = "{self.__class__.__name__}({self.root.filename!r}, {self.at!r})"
+    __repr = "{self.__class__.__name__}({self.zipfile.filename!r}, {self.at!r})"
 
     def __init__(
         self,
@@ -148,11 +148,8 @@ class ZipPath:
             self._zipfile = path._zipfile
 
     def __str__(self):
-        return (
-            posixpath.join(self.root.filename, self.at)  # type: ignore[attr-defined]
-            if self.root.filename
-            else self.at
-        )
+        filename = self.zipfile.filename
+        return posixpath.join(filename, self.at) if filename else self.at
 
     def __repr__(self):
         return self.__repr.format(self=self)
@@ -173,8 +170,13 @@ class ZipPath:
         return self._filepath
 
     @property
-    def root(self) -> zipfile.ZipFile:
-        """Return the root zip file."""
+    def root(self) -> str:
+        """Return the root portion of the internal archive path."""
+        return PurePosixPath(self.at).root
+
+    @property
+    def zipfile(self) -> zipfile.ZipFile:
+        """Return the underlying zip file."""
         return self._zipfile
 
     @property
@@ -321,7 +323,7 @@ class ZipPath:
         else:
             raise ValueError('open() requires mode "rb" or "wb"')
         zipmode: Literal["r", "w"] = mode[0]  # type: ignore
-        with self.root.open(zinfo, mode=zipmode, force_zip64=force_zip64) as handle:
+        with self.zipfile.open(zinfo, mode=zipmode, force_zip64=force_zip64) as handle:
             yield handle
 
     def _write(self, content: Union[str, bytes]):
@@ -425,7 +427,7 @@ class ZipPath:
 
         This method propagates compression type/level, comments, and file_size.
         """
-        if "r" in self.root.mode:  # type: ignore
+        if "r" in self.zipfile.mode:  # type: ignore
             raise IOError("Cannot write a file in read ('r') mode")
         try:
             info = path._zipfile.getinfo(path.at)
@@ -448,7 +450,7 @@ class ZipPath:
 
         If a `ZipPath`, then compression type+level and comments are propagated.
         """
-        if "r" in self.root.mode:  # type: ignore
+        if "r" in self.zipfile.mode:  # type: ignore
             raise IOError("Cannot write a file in read ('r') mode")
 
         if isinstance(path, ZipPath):
@@ -495,7 +497,7 @@ class ZipPath:
         :param cb_descript: the description to return in the callback
 
         """
-        if "r" in self.root.mode:  # type: ignore
+        if "r" in self.zipfile.mode:  # type: ignore
             raise IOError("Cannot write a directory in read ('r') mode")
 
         path = cast(Path, Path(path))
